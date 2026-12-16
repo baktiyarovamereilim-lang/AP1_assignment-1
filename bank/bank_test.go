@@ -44,11 +44,23 @@ func TestBankAccountDepositWithdrawAndHistory(t *testing.T) {
 	if err := acc.Deposit(math.NaN()); err == nil {
 		t.Error("expected error for NaN deposit")
 	}
+	if err := acc.Deposit(math.Inf(1)); err == nil {
+		t.Error("expected error for +Inf deposit")
+	}
+	if err := acc.Deposit(math.Inf(-1)); err == nil {
+		t.Error("expected error for -Inf deposit")
+	}
 	if err := acc.Withdraw(0); err == nil {
 		t.Error("expected error for zero withdrawal")
 	}
 	if err := acc.Withdraw(-10); err == nil {
 		t.Error("expected error for negative withdrawal")
+	}
+	if err := acc.Withdraw(math.NaN()); err == nil {
+		t.Error("expected error for NaN withdrawal")
+	}
+	if err := acc.Withdraw(math.Inf(1)); err == nil {
+		t.Error("expected error for +Inf withdrawal")
 	}
 	if err := acc.Withdraw(1000); err == nil {
 		t.Error("expected error for insufficient funds")
@@ -64,6 +76,13 @@ func TestBankAccountDepositWithdrawAndHistory(t *testing.T) {
 	}
 	if txs[0].Type != "Deposit" || txs[1].Type != "Withdraw" {
 		t.Errorf("unexpected transaction types: %+v", txs)
+	}
+
+	// Modifying the returned slice must not mutate the account's history
+	txs[0].Amount = 999999
+	if acc.GetTransactions()[0].Amount != 500 {
+		t.Errorf("expected defensive copy from GetTransactions, got mutated amount %.2f",
+			acc.GetTransactions()[0].Amount)
 	}
 
 	// Withdrawing exact remaining balance should succeed
@@ -87,6 +106,12 @@ func TestNewBankAccountValidation(t *testing.T) {
 	}
 	if _, err := NewBankAccount("ACC-1", "Alice", -1); err == nil {
 		t.Error("expected error for negative initial balance")
+	}
+	if _, err := NewBankAccount("ACC-1", "Alice", math.NaN()); err == nil {
+		t.Error("expected error for NaN initial balance")
+	}
+	if _, err := NewBankAccount("ACC-1", "Alice", math.Inf(1)); err == nil {
+		t.Error("expected error for +Inf initial balance")
 	}
 
 	acc, err := NewBankAccount("ACC-2", "Bob", 250)

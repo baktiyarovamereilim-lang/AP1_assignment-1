@@ -39,11 +39,12 @@ assignment1/
    ```bash
    go run .
    ```
-4. Format, vet, and run unit tests:
+4. Format, vet, test, and inspect commit history:
    ```bash
    gofmt -w .
    go vet ./...
    go test -v ./...
+   git log --oneline
    ```
 
 > No third-party dependencies are required—the project uses only the Go standard library.
@@ -78,6 +79,16 @@ Enter book ID: B1
 Enter book title: The Go Programming Language
 Enter book author: Alan Donovan
 Book "The Go Programming Language" added successfully.
+
+Choose an option: 1
+Enter book ID: B1
+Enter book title: Duplicate Book
+Enter book author: Someone
+Error: book with ID "B1" already exists
+
+Choose an option: 2
+Enter book ID to borrow: B7
+Error: book with ID "B7" not found
 
 Choose an option: 1
 Enter book ID: B2
@@ -145,7 +156,7 @@ Select an exercise: 4
 4. Transaction history
 0. Back
 Choose an option: 1
-Enter deposit amount: -50
+Enter deposit amount: 0
 Error: deposit amount must be greater than 0
 
 Choose an option: 1

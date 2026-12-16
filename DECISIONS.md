@@ -1,35 +1,24 @@
 # Design Decisions
 
-This document answers five key design questions for Assignment 1 based on the actual implementation in this repository.
+Answers to the five prompts from section 4 of Assignment 1, based on the implementation in this repository.
 
-## 1. When and why were pointer receivers used instead of value receivers?
+## 1. Library keeps books in a map, and BankAccount keeps transactions in a slice. Why does each collection fit its job? What would get worse if you swapped them?
 
-- **Pointer receivers** are used on `*library.Library` (`AddBook`, `BorrowBook`, `ReturnBook`, `ListAvailableBooks`), `*company.Company` (`AddEmployee`, `ListEmployees`), and `*bank.BankAccount` (`Deposit`, `Withdraw`, `GetBalance`, `GetTransactions`).
-  - `BankAccount.Deposit` and `BankAccount.Withdraw` mutate `Balance` and append to the `Transactions` slice. With a value receiver, those updates would apply only to a copy and would be lost immediately.
-  - `Library` and `Company` manage collections (`Books` and `Employees` maps) and may lazily initialize a `nil` map defensively if a caller constructs the struct directly without calling `NewLibrary()` or `NewCompany()`. Using pointer receivers consistently across all methods on these types also follows standard Go style.
-- **Value receivers** are used on `shapes.Rectangle`, `shapes.Circle`, `shapes.Square`, `shapes.Triangle`, `company.FullTimeEmployee`, `company.PartTimeEmployee`, and `bank.Transaction`.
-  - These types are small data structs whose methods only read fields to compute values (`Area`, `Perimeter`, `IsValid`) or format strings (`GetDetails`, `String`). Value receivers avoid unintended mutation and allow both values and pointers to satisfy the `Shape` and `Employee` interfaces.
+In `library/library.go`, `Library.Books` is a `map[string]Book` keyed by `Book.ID` because `AddBook`, `BorrowBook`, and `ReturnBook` all need to look up a single book or reject duplicate IDs, which a map handles in average O(1) time. In `bank/bank.go`, `BankAccount.Transactions` is a `[]Transaction` slice because every successful `Deposit` or `Withdraw` is simply appended in chronological order and `GetTransactions` reads the whole history sequentially. If books were stored in a slice, every duplicate check in `AddBook` and every lookup in `BorrowBook` or `ReturnBook` would degrade to an O(n) linear scan. If transactions were stored in a map, we would need to invent artificial keys for each record and lose guaranteed insertion order because Go randomizes map iteration.
 
-## 2. How are maps handled in `library` and `company`, and why is output sorted?
+## 2. Name one of your methods that must have a pointer receiver. What exactly goes wrong with a value receiver, and how did you check it?
 
-- In `library/library.go`, `Library.Books` is a `map[string]Book` storing `Book` struct values rather than pointers. Because Go map values are not addressable, modifying a field directly (such as `l.Books[id].IsBorrowed = true`) is not allowed by the compiler. Instead, `BorrowBook` and `ReturnBook` look up a copy (`book, exists := l.Books[id]`), update `book.IsBorrowed`, and write the updated struct back into the map (`l.Books[id] = book`).
-- Because Go intentionally randomizes map iteration order, `Library.ListAvailableBooks()` sorts available books by `ID` and `Company.ListEmployees()` sorts employee `uint64` IDs before printing. This makes both CLI output and unit test assertions deterministic.
+`Deposit(amount float64) error` in `bank/bank.go` must use a pointer receiver (`*BankAccount`) because it modifies `a.Balance` and appends a `Transaction` to `a.Transactions`. With a value receiver (`func (a BankAccount) Deposit`), Go passes a copy of the `BankAccount` struct into the method, so both the updated balance and the appended transaction exist only on that copy and are discarded as soon as `Deposit` returns. I checked this by copying the module to a temporary folder, changing `Deposit` from `(a *BankAccount)` to `(a BankAccount)`, and running `go test -v ./bank`. `TestBankAccountDepositWithdrawAndHistory` immediately failed with `bank_test.go:26: expected balance 500, got 0.00`.
 
-## 3. How do interfaces (`Shape` and `Employee`) enable polymorphism?
+## 3. Company keeps two kinds of employees in one map. How does ListEmployees print the right details for each kind without knowing the concrete type?
 
-- Go interfaces are satisfied implicitly—no `implements` keyword is needed.
-- In `shapes/shapes.go`, `Rectangle`, `Circle`, `Square`, and `Triangle` all implement `Area() float64` and `Perimeter() float64`, so they can all be stored together in a single `[]Shape` slice and processed uniformly in `PrintShapes`. A type switch in `ShapeType` identifies the concrete shape name for formatted output.
-- In `company/company.go`, `FullTimeEmployee` and `PartTimeEmployee` both implement `GetDetails() string`, allowing `Company.Employees` (`map[uint64]Employee`) to store different employee types in one collection and print each employee's specific compensation details through the same interface call.
+In `company/company.go`, both `FullTimeEmployee` and `PartTimeEmployee` implicitly satisfy the `Employee` interface because each defines `GetDetails() string`. That allows `Company.Employees` (`map[uint64]Employee`) to store both structs in the same map without converting them to a single struct type. When `ListEmployees()` iterates through the sorted `uint64` keys and calls `c.Employees[id].GetDetails()`, Go uses dynamic dispatch on the interface value to run the method belonging to the underlying concrete type. As a result, `ListEmployees` prints `MonthlySalary` for full-time staff and `HourlyRate`, `HoursWorked`, and `totalPay` for part-time staff without any type assertion or type switch.
 
-## 4. How are input validation and error handling implemented?
+## 4. Change request (describe, do not implement): the library must list available books in the order they were added. What do you change in your types and methods, and why?
 
-- Every mutating or fallible operation returns a Go `error` with a descriptive message rather than silently failing or panicking:
-  - `library`: rejects empty IDs/titles/authors, duplicate book IDs, borrowing missing or already-borrowed books, and returning missing or non-borrowed books.
-  - `company`: rejects ID `0`, `nil` employees, and duplicate employee IDs.
-  - `bank`: validates amounts in both `parseAmount` (CLI input parsing) and `Deposit`/`Withdraw` (rejecting `<= 0`, `NaN`, `Inf`, and withdrawals exceeding `Balance`). Because errors return early before mutating `Balance` or appending to `Transactions`, only successful operations are saved in transaction history.
-  - `shapes`: `Triangle.IsValid()` checks positive sides and the triangle inequality before applying Heron's formula (`math.Sqrt(s * (s-a) * (s-b) * (s-c))`), preventing `NaN` results on invalid triangles.
+To preserve insertion order without giving up fast ID lookups, I would keep `Books map[string]Book` and add an `order []string` field to the `Library` struct in `library/library.go`, initializing it as `make([]string, 0)` inside `NewLibrary()`. Inside `AddBook(b Book) error`, after validating the book and storing `l.Books[b.ID] = b`, I would append `b.ID` to `l.order` so every accepted book is recorded once at the end of the slice. In `ListAvailableBooks() []Book`, I would remove the `sort.Slice` call (which currently sorts by `ID`) and loop `for _, id := range l.order`, appending `l.Books[id]` only when `!book.IsBorrowed`. Keeping the map keeps `AddBook`, `BorrowBook`, and `ReturnBook` at O(1) lookup time, while `order` reliably tracks the exact sequence in which books were added.
 
-## 5. Why is the project split into `main` plus four lowercase packages with a shared `bufio.Scanner`?
+## 5. Checkpoint: what did your reviewer find, and what did you change after it (or why did you change nothing)?
 
-- Keeping `package main` exclusively in `main.go` separates application wiring and menu navigation from domain logic in `library`, `shapes`, `company`, and `bank`. Each package is lowercase, concise, independently testable (`go test ./...`), and uses only the Go standard library.
-- `main.go` creates one `bufio.NewScanner(os.Stdin)` and passes it into `library.RunMenu` and `bank.RunMenu`, along with persistent `lib` and `account` instances. Sharing one scanner prevents lost buffered input across submenus (both interactively and when piping test input), and keeping `lib` and `account` in `main` preserves the user's books and bank balance when navigating back and forth in the menu.
+<!-- TODO: Fill in after the week 2 checkpoint (or note that it was a self-check), then make your final commit. -->
+_Pending checkpoint review._
